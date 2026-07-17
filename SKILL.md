@@ -1,50 +1,112 @@
 ---
 name: pindou-pattern
-description: 将任意照片/图片转换为拼豆（Perler Beads / MARD）图纸。只要用户提到"拼豆"、"拼豆图纸"、"像素豆"、"perler"、"hama"，或想把照片/图片变成可以照着拼的网格图案、色号图纸，就使用本skill。输出三件套：带MARD色号标注的图纸、像素化效果预览图、按数量排序的用料清单。
+description: Use when a user mentions 拼豆、拼豆图纸、像素豆、Perler、Hama、MARD，或需要把照片、图片转换成可照着拼的网格色号图纸。
+version: 1.1.0
+license: MIT
+platforms: [macos, linux, windows]
+metadata:
+  hermes:
+    tags: [pindou, perler, hama, mard, image-processing, pixel-art, claude, codex, hermes]
+    related_skills: []
 ---
 
 # 照片转拼豆图纸
 
-把一张照片变成可直接照着拼的 MARD 拼豆图纸。核心流程：裁剪 → 降采样成网格 → Lab色彩空间K-means限色 → 匹配MARD色号 → 渲染图纸+清单。
+## 概述
 
-## 使用方法
+把一张照片转换为可直接照着拼的 MARD 拼豆图纸。核心算法和输出契约保持不变：居中裁剪 → BOX 降采样 → Lab 色彩空间 K-means 限色 → 匹配 MARD 色号 → 输出图纸、像素化预览和用料清单。
 
-核心逻辑已封装在 `scripts/pindou_generate.py`（依赖 `scripts/pindou_palette.py` 中的MARD 291色色卡数据，仅需 numpy + Pillow，无需 sklearn/scipy）。
+此 Skill 同时适用于 Claude 系列 Agent、OpenAI Codex 与 Hermes Agent。不要假设特定平台一定存在 `Read`、`present_files`、`vision_analyze` 或固定上传目录；调用脚本后，使用当前 Agent 实际提供的图片检查和文件交付能力。
+
+## 前置检查
+
+需要 Python 3、NumPy 和 Pillow：
 
 ```bash
-python3 scripts/pindou_generate.py <图片路径> --grid 58 --colors 40 --cell 24 --out <输出前缀>
+python3 -c "import numpy; from PIL import Image"
 ```
 
-参数：
-- `--grid`：网格宽度（=高度，正方形）。**优先选29的倍数**，因为MARD标准拼豆板是29×29孔：29=1块板（钥匙扣/小挂件），58=2×2块板（适合人像，默认推荐），87=3×3块板（细节丰富）
-- `--colors`：K-means聚类数（颜色数量上限，实际用色通常比这个少）。默认40，效果与买料成本的平衡点；用户想省颜色可以降到20-25
-- `--cell`：渲染时每格像素大小，默认24，格子里要放色号文字所以不要低于20
-- `--out`：输出文件前缀
+如果当前平台的 Python 命令不是 `python3`，使用该平台可用的 Python 3 解释器。不要把依赖安装进 Agent 自身的运行环境；优先使用用户现有环境或独立虚拟环境。
 
-输出三个文件：
-- `<out>_pattern.png` — 图纸：每格填色号（如A1、H7），背景为对应颜色，深色底自动配白字；每10格粗线便于数格子
-- `<out>_preview_pixelated.png` — 像素化预览，给用户看整体效果
-- `<out>_legend.png` — 用料清单：色号、色块、颗数、占比，按用量排序
+## 调用方式
+
+从当前 `SKILL.md` 所在目录解析绝对路径，记为 `<skill-dir>`。不要假设终端当前目录就是 Skill 目录。
+
+优先使用能在 Python 启动前清理环境的系统包装器。
+
+macOS / Linux：
+
+```bash
+sh "<skill-dir>/scripts/pindou_run.sh" "<图片路径>" \
+  --grid 58 \
+  --colors 40 \
+  --cell 24 \
+  --out "<输出前缀>"
+```
+
+Windows：
+
+```bat
+"<skill-dir>\scripts\pindou_run.cmd" "<图片路径>" --grid 58 --colors 40 --cell 24 --out "<输出前缀>"
+```
+
+如果确认 `PYTHONHOME` 没有破坏当前解释器，也可使用：
+
+```bash
+python3 "<skill-dir>/scripts/pindou_run.py" "<图片路径>" --grid 58 --colors 40 --cell 24 --out "<输出前缀>"
+```
+
+Python 入口只能在自身成功启动后清理子进程环境；系统包装器才能在 Python 启动前清理 `PYTHONPATH`/`PYTHONHOME`。这些入口都不会改变图像算法、参数含义或输出格式。
+
+参数：
+
+- `--grid`：正方形网格宽高。优先选 29 的倍数：29=1 块板，58=2×2 块板，87=3×3 块板。
+- `--colors`：K-means 聚类数，即颜色数量上限；默认推荐 40，省料可用 20–25。
+- `--cell`：每格渲染像素大小；默认 24，建议不低于 20。
+- `--out`：输出文件前缀。
+
+输出契约保持为三个文件：
+
+- `<out>_pattern.png`：带 MARD 色号的网格图纸。
+- `<out>_preview_pixelated.png`：像素化效果预览。
+- `<out>_legend.png`：按用量降序排列的色号、色块、颗数和占比清单。
 
 ## 工作流程
 
-1. **确认输入**：拿到图片路径。若用户是聊天上传图片但沙盒 uploads 目录为空（会发生），请用户把图片存到已连接的文件夹里再继续。
-2. **问清尺寸偏好**（若用户没说）：网格大小（29/58/87）和是否需要控制颜色数量。人像至少58格，否则五官糊掉。
-3. **运行脚本**，stdout会打印实际用色数和总豆数。
-4. **自查效果**：用Read工具查看预览图和图纸。人像重点检查：五官是否可辨认、肤色是否发灰发脏、渐变处是否有噪点。有问题时调整：噪点多→降低 `--colors`；细节糊→增大 `--grid`。
-5. **交付**：把三个文件复制到用户可见的文件夹，用中文文件名（如 `xxx_拼豆图纸.png`），用 present_files 展示，并报告：网格尺寸、对应几块拼豆板、用色数、总豆数。
+1. **确认输入路径**：取得 Agent 可访问的本地图片路径；不得臆测固定的 uploads 目录。
+2. **确认尺寸偏好**：用户未指定时询问 29/58/87 网格及颜色数量；人像默认推荐 58 和 40 色上限。
+3. **选择临时输出**：未获得目标目录写入许可时，先在系统临时目录生成。
+4. **执行兼容启动器**：使用绝对脚本路径运行，记录 stdout 中的实际用色数和总豆数。
+5. **检查三项输出**：使用当前 Agent 的图片查看能力检查五官辨识度、肤色、噪点、色号文字和清单布局。
+6. **交付文件**：
+   - Hermes：在回复中使用 `MEDIA:/绝对路径` 交付；需要看图时使用 `vision_analyze`。
+   - Claude：使用当前 Claude 客户端提供的文件查看/附件能力；只有工具真实存在时才调用 `Read` 或 `present_files`。
+   - Codex：优先在当前工作区或系统临时目录生成，使用 Codex CLI、App 或 IDE 当前提供的图片查看能力；若界面不能内联显示，则返回三个输出文件的绝对路径。
+   - 其他 Agent：提供绝对路径或使用其原生附件机制。
+7. **报告参数**：说明网格尺寸、拼豆板数量、实际用色数和总豆数。
 
-## 技术要点（改脚本时须知）
+## 技术约束
 
-- **颜色匹配必须在Lab空间**做（脚本已实现sRGB→Lab转换），RGB欧氏距离与人眼感知不符，会导致灰色匹配偏色。
-- **先K-means聚类再映射色号**，而不是逐像素直接匹配——逐像素匹配会在渐变区（天空、皮肤）产生噪点，实拼效果杂乱。
-- **降采样用BOX滤波**（区域平均），不要用NEAREST，否则丢失细节。
-- 透明PNG会自动合成白底；长宽比不符时自动居中裁剪（不拉伸）。
-- 色卡数据来源：MARD 291色（标准221色A-H/M + 扩展P/Q/R/T/Y/ZG），HEX为屏幕近似值。`get_palette(include_extended=False)`可只用标准221色。
+- 保持 Lab 空间颜色匹配，不改为 RGB 欧氏距离。
+- 保持先 K-means 聚类、再映射 MARD 色号。
+- 保持 BOX 降采样、透明图片合成白底、居中裁剪且不拉伸。
+- 保持 MARD 291 色数据和 `include_extended=True` 默认行为。
+- 保持三种输出的文件名、内容职责和命令行参数。
+- 字体由脚本按 macOS、Linux、Windows 顺序自动寻找 CJK/Unicode 字体；也可通过 `PINDOU_FONT` 环境变量指定。字体适配不得改变图像量化结果。
 
-## 常见需求应对
+## 常见调整
 
-- **"颜色太多买不起豆子"**：降 `--colors` 到 20-25，重跑。
-- **"想要更清晰"**：`--grid` 提到 87，提醒用户需要 3×3=9 块板、豆子数≈7500颗。
-- **"能不能出Excel清单"**：读取脚本中 `build_legend` 返回的 counts 字典，用 openpyxl 另生成 xlsx。
-- **分板图**：目前脚本未实现分板，如需要可按29格切割 pattern 图并标注板号(行,列)。
+- 颜色太多：将 `--colors` 降至 20–25。
+- 细节不清：将 `--grid` 提高到 87，并提醒需要 3×3=9 块板、约 7500 颗豆子。
+- 噪点过多：降低 `--colors`。
+- 依赖导入来自错误 Python 环境：通过 `pindou_run.py` 启动，不要直接修改 Agent 自身环境。
+- 需要 Excel：在不改变现有三项输出的前提下，另行征得用户同意后扩展；本 Skill 默认不生成 Excel。
+
+## 完成检查
+
+- [ ] 脚本退出状态为 0。
+- [ ] 三个 PNG 均存在且非空。
+- [ ] stdout 报告网格、实际用色数和总豆数。
+- [ ] 图纸色号可读，预览主体可辨认，清单无裁切。
+- [ ] 未覆盖用户原图或未经许可的文件。
+- [ ] 通过当前 Agent 的原生文件机制交付全部三个输出。

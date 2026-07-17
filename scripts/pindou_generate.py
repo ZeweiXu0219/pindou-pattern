@@ -126,15 +126,45 @@ def luminance_hex(h):
     r,g,b = hex_to_rgb(h)/255.0
     return 0.299*r+0.587*g+0.114*b
 
+def load_font(size, font_path=None):
+    """Load a Unicode-capable font across macOS, Linux, and Windows."""
+    candidates = [
+        font_path,
+        os.environ.get("PINDOU_FONT"),
+        # macOS
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        # Linux
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        # Windows
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        # Let Pillow/fontconfig resolve common family files when available.
+        "DejaVuSans-Bold.ttf",
+    ]
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        try:
+            return ImageFont.truetype(candidate, size)
+        except (OSError, ValueError):
+            continue
+    return ImageFont.load_default()
+
 def render_pattern(grid_codes, grid_hex, cell=24, out_path="pattern.png", font_path=None):
     gh, gw = grid_codes.shape
     W, H = gw*cell, gh*cell
     img = Image.new("RGB", (W,H), "white")
     draw = ImageDraw.Draw(img)
-    if font_path is None:
-        font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
     fsize = max(8, int(cell*0.34))
-    font = ImageFont.truetype(font_path, fsize)
+    font = load_font(fsize, font_path)
 
     for r in range(gh):
         for c in range(gw):
@@ -177,9 +207,8 @@ def build_legend(grid_codes, grid_hex, out_path="legend.png"):
     H = row_h*(len(uniq)+1) + 20
     img = Image.new("RGB", (W,H), "white")
     draw = ImageDraw.Draw(img)
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-    font = ImageFont.truetype(font_path, 16)
-    font_small = ImageFont.truetype(font_path, 14)
+    font = load_font(16)
+    font_small = load_font(14)
 
     draw.text((10,8), "色号", font=font, fill="black")
     draw.text((120,8), "颜色", font=font, fill="black")
